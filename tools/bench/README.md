@@ -39,15 +39,16 @@ arduino-cli compile -b $BOARD --library . \
   --build-property "compiler.cpp.extra_flags=-DSHOTSTOPPER_BENCH=1" \
   --output-dir build/bench examples/shotStopper
 
-# Normal build, to flash back afterwards
+# Normal build, the only one for use in a machine
 arduino-cli compile -b $BOARD --library . --output-dir build/normal examples/shotStopper
 ```
 
 Flash only the application. This keeps the bootloader, partition table and saved settings, provided the board uses the default 4 MB partition layout (true for the v3.3.0 release):
 
 ```sh
-"$ESPTOOL" --port "$PORT" --after no-reset write-flash 0x10000 build/bench/shotStopper.ino.bin
-"$ESPTOOL" --port "$PORT" --after no-reset verify-flash 0x10000 build/bench/shotStopper.ino.bin
+BUILD=normal   # or "bench" for the shot tests in section 4; never put that one in a machine
+"$ESPTOOL" --port "$PORT" --after no-reset write-flash 0x10000 build/$BUILD/shotStopper.ino.bin
+"$ESPTOOL" --port "$PORT" --after no-reset verify-flash 0x10000 build/$BUILD/shotStopper.ino.bin
 ```
 
 To restore the original firmware completely: `"$ESPTOOL" --port "$PORT" write-flash 0 ~/shotstopper-backup.bin`.
