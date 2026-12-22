@@ -73,12 +73,12 @@ Run these from `tools/bench`. Turn the scale on, with no phone app connected to 
 | # | Test | How | Pass criteria |
 |---|---|---|---|
 | 1 | Boot and stream | `serial_log.py --reset --seconds 60`, scale on | Boots without `Guru Meditation`; prints the saved goal; LED leaves red; about 10 weights per second with no gaps over 1 s. |
-| 2 | Startup reliability | `reconnect_trials.py --trials 10` | Every trial streams weights within 60 s. Record silent connections (`no weight since connect`) and discovery failures; they should recover on their own. |
-| 3 | Scale power cycle | Log while you turn the scale off, then on | `timeout!` about 5 s after the last weight, then automatic reconnection and weights. |
-| 4 | Normal shot | `bench_driver.py --script "n,1,wait 6,0"`, pour from t=10 | One `shot started`; the scale tares to 0; `Button Latched` at about 3.0 s; no stop during the pause; `weight achieved` near the stop point; `stop timer` and a resend about 1 s later. |
+| 2 | Startup reliability | `reconnect_trials.py --trials 10` | Every trial streams weights within 60 s. Record repeated handshakes (`no weights, repeating handshake`), silent connections (`no weight since connect`) and discovery failures; they should recover on their own. |
+| 3 | Scale power cycle | Log while you turn the scale off, then on | `connection lost` or `timeout!` within about 5 s of the last weight, then automatic reconnection and weights. |
+| 4 | Normal shot | `bench_driver.py --script "n,1,wait 6,0"`, pour from t=10 | One `shot started`; the scale tares to 0, with no `tare not acknowledged` here or at takeover; `Button Latched` at about 3.0 s; no stop during the pause; `weight achieved` near the stop point; `stop timer` and a resend about 1 s later. |
 | 5 | Held paddle | Script `"n,1"`, pour quickly after the second beep; later type `0`, `wait 1`, `1` | After the weight stop: `waiting for paddle release before next shot` and no new shot while held. After release and press: a normal new shot. |
 | 6 | 50 s limit | Script `"n,1,wait 65,0"`, no pour | `ShotEnded by time` at about 50 s, output low, no restart while held. |
-| 7 | Scale loss mid-shot | Script `"n,1"`; after the second beep turn the scale off, wait 10 s, turn it on | `timeout!` about 5 s after the last weight, then `wrote low` and `ShotEnded by disconnect`. After reconnecting with the paddle still on: no new shot until `0` then `1`. |
+| 7 | Scale loss mid-shot | Script `"n,1"`; after the second beep turn the scale off, wait 10 s, turn it on | `connection lost` or `timeout!` within about 5 s of the last weight, then `wrote low` and `ShotEnded by disconnect`. After reconnecting with the paddle still on: no new shot until `0` then `1`. |
 | 8 | Failed shot-start tare | Cup above the stop point; script `"a,1,wait 6,0"`, pour from t=10 | `initial tare looks ineffective` at takeover, `tare confirmed` within about 0.5 s, then a normal weight stop. |
 | 9 | Both tares failed | Cup above the stop point; script `"b,1"`, no pour; afterwards `0`, `n` | `tare not confirmed` 1.5 s after takeover, `ShotEnded by tare fault`, output low, no restart while held, no `I detected a final weight`. |
 

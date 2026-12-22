@@ -16,7 +16,9 @@ from serialport import LineReader, is_weight, open_port, reset_board
 EVENTS = {
     "connects": lambda line: line == "Connected",
     "discovery_failures": lambda line: "Attribute discovery failed" in line,
+    "handshake_repeats": lambda line: "repeating handshake" in line,
     "silent_connections": lambda line: "no weight since connect" in line,
+    "lost_links": lambda line: "connection lost" in line,
     "timeouts": lambda line: "timeout!" in line,
     "crashes": lambda line: "Guru Meditation" in line,
 }
