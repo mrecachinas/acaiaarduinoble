@@ -1,8 +1,10 @@
 #pragma once
 #include "Arduino.h"
+#include "esp_timer.h"
 #include <deque>
 #include <functional>
 #include <list>
+#include <utility>
 
 constexpr int BLEUpdated = 1, BLEWrite = 8, BLERead = 2;
 class BLEDevice;
@@ -17,6 +19,21 @@ inline bool writeSuccess = true;
 inline bool scaleVisible = false;    // an advertising Lunar is in range
 inline bool linked = true;           // the BLE link of a connected scale is up
 inline bool subscribeSuccess = true;
+inline std::function<void()> nextWrite; // runs during the next write, which blocks while ArduinoBLE's buffers are full
+inline bool acknowledges = true;     // answer tare and timer commands, as a real Lunar does
+inline unsigned long ackDelay = 0;   //  ...this much later
+struct Ack { unsigned long due; uint8_t code; };
+inline std::deque<Ack> acks;
+inline bool missedIdentify = false;  // ignore commands until identify is sent again
+inline int performedTares = 0;       // tares the scale acted on: each one is a beep
+inline std::function<void(uint8_t)> acknowledge;
+inline void runAcks() {
+    while (!acks.empty() && millis() >= acks.front().due) {
+        if (acks.front().code == 0x80) ++performedTares;
+        acknowledge(acks.front().code);
+        acks.pop_front();
+    }
+}
 }
 
 class BLEDescriptor {
@@ -80,6 +97,14 @@ public:
         if (state->remote.connectionHandle == 0xffff || !mock::linked) return 0;
         mock::writes.push_back({millis(), {data, data + length}});
         mock::events.push_back({"write", millis(), 0, 0});
+        if (auto blocked = std::exchange(mock::nextWrite, nullptr)) blocked();
+        // Result codes captured from a real Lunar 2021; it answers no other command.
+        if (length > 4 && data[2] == 0x0B) mock::missedIdentify = false;
+        if (mock::acknowledges && !mock::missedIdentify && length > 4 && (data[2] == 0x04 || data[2] == 0x0D)) {
+            const uint8_t code = data[2] == 0x04 ? 0x80 : data[4] == 0 ? 0x01 : data[4] == 1 ? 0x41 : 0x21;
+            mock::acks.push_back({millis() + mock::ackDelay, code});
+            mock::runAcks();
+        }
         return mock::writeSuccess;
     }
     void setEventHandler(int, Handler handler) { state->handler = handler; }
@@ -92,11 +117,16 @@ public:
 
 class BLEByteCharacteristic {
     uint8_t stored = 0;
+    bool pending = false;
 public:
     BLEByteCharacteristic(const char*, int) {}
     void writeValue(uint8_t value) { stored = value; }
     uint8_t value() const { return stored; }
-    bool written() { return false; }
+    bool written() { return std::exchange(pending, false); }
+    void phoneWrites(uint8_t value) {
+        stored = value;
+        pending = true;
+    }
 };
 
 class BLEService {
@@ -151,7 +181,9 @@ struct BLEMock {
     std::deque<Notification> pending;
     void poll() {
         mock::now += pollStep;
+        mock::runTimers();
         BLEDevice::pollLink();
+        mock::runAcks();
         while (!pending.empty()) {
             auto next = pending.front();
             pending.pop_front();
@@ -165,7 +197,11 @@ struct BLEMock {
     }
     bool scanForAddress(String) { scan(); return false; }
     void stopScan() {}
-    BLEDevice available() { ++mock::now; return BLEDevice(mock::scaleVisible); }
+    BLEDevice available() {
+        ++mock::now;
+        mock::runTimers();
+        return BLEDevice(mock::scaleVisible);
+    }
     void disconnect() { mock::events.push_back({"disconnect", millis(), 0, 0}); }
     void setLocalName(const char*) {}
     void setAdvertisedService(BLEService&) {}
