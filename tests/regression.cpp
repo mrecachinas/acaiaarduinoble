@@ -1741,6 +1741,18 @@ void benchModeTests() {
     runFor(millis() + 500, 0);
     assert(shot.brewing && logCount("shot started") == 2 && tares() == 1);
 
+    // A stall after takeover releases the output, and a hang restarts the controller.
+    startWatcher();
+    runFor(millis() + 3500, 0);
+    assert(buttonLatched && mock::outputs[OUT] == HIGH);
+    Serial.input = "s";
+    runFor(millis() + 6000, 0);
+    assert(logCount("output guard released the machine") == 1 && logCount("ShotEnded by time") == 1);
+    assert(!shot.brewing && mock::outputs[OUT] == LOW && !mock::restarts);
+    Serial.input = "h";
+    loop();
+    assert(mock::restarts);
+
     saveSetting(OFFSET_ADDR, 20);
     assert(EEPROM.writes == 0 && EEPROM.commits == 0);
     assert(logCount("BENCH: EEPROM write skipped") == 1);

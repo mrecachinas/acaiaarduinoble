@@ -8,6 +8,8 @@ or given with --script (comma separated):
     n          normal tares
     a          skip the shot-start tare
     b          skip the shot-start and takeover tares
+    s          stall the controller for 5 s
+    h          hang the controller until it restarts itself, after 30 s
     wait S     pause S seconds (useful in --script)
     quit       stop
 
@@ -22,7 +24,7 @@ import time
 
 from serialport import LineReader, is_weight, open_port
 
-SEND = {"1", "0", "n", "a", "b"}
+SEND = {"1", "0", "n", "a", "b", "s", "h"}
 
 
 def main():

@@ -203,7 +203,7 @@ bool benchSkipInitialTare = false;
 bool benchSkipTakeoverTare = false;
 
 // Serial commands: 1/0 paddle on/off; n normal tares; a skip the shot-start tare;
-// b skip both the shot-start and takeover tares.
+// b skip both the shot-start and takeover tares; s stall loop() for 5 s; h hang it until the restart.
 void benchPollSerial(){
   while(Serial.available()){
     int c = Serial.read();
@@ -217,6 +217,9 @@ void benchPollSerial(){
       Serial.print("BENCH mode: ");
       Serial.println(c == 'n' ? "normal tares" : c == 'a' ? "skip initial tare"
                                                          : "skip initial and takeover tares");
+    }else if(c == 's' || c == 'h'){
+      Serial.println(c == 's' ? "BENCH: loop() stalls for 5 s" : "BENCH: loop() hangs");
+      delay(c == 's' ? 5000 : 2 * LOOP_RESTART_MS);
     }
   }
 }
@@ -261,7 +264,7 @@ void setup() {
   setCpuFrequencyMhz(80);
   Serial.begin(9600);
 #if SHOTSTOPPER_BENCH
-  Serial.println("BENCH TEST BUILD: paddle via serial 1/0, tare faults n/a/b, EEPROM writes disabled");
+  Serial.println("BENCH TEST BUILD: paddle via serial 1/0, tare faults n/a/b, stalls s/h, EEPROM writes disabled");
 #endif
   EEPROM.begin(EEPROM_SIZE);
 
