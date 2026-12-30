@@ -87,6 +87,13 @@
 #define TIMER_ONLY false      // disables brew by weight functionality, and only automates the timer/tare
 //***************
 
+// Bench testing only (see tools/bench). Build with -DSHOTSTOPPER_BENCH=1 to replace the
+// paddle input with serial commands, allow tare fault injection and disable EEPROM writes.
+// A bench build ignores the real paddle: never install one in a machine.
+#ifndef SHOTSTOPPER_BENCH
+#define SHOTSTOPPER_BENCH 0
+#endif
+
 // Board Hardware 
 #ifdef ARDUINO_ESP32S3_DEV
   #define LED_RED     46
@@ -190,6 +197,65 @@ Shot shot = {0,0,0,0,{},{},0,false,ENDTYPE::UNDEF};
 BLEService weightService("0x0FFE"); // create service
 BLEByteCharacteristic weightCharacteristic("0xFF11",  BLEWrite | BLERead);
 
+#if SHOTSTOPPER_BENCH
+bool benchPaddle = false;
+bool benchSkipInitialTare = false;
+bool benchSkipTakeoverTare = false;
+
+// Serial commands: 1/0 paddle on/off; n normal tares; a skip the shot-start tare;
+// b skip both the shot-start and takeover tares; s stall loop() for 5 s; h hang it until the restart.
+void benchPollSerial(){
+  while(Serial.available()){
+    int c = Serial.read();
+    if(c == '1' || c == '0'){
+      benchPaddle = (c == '1');
+      Serial.print("BENCH paddle ");
+      Serial.println(benchPaddle ? "ON" : "OFF");
+    }else if(c == 'n' || c == 'a' || c == 'b'){
+      benchSkipInitialTare = (c != 'n');
+      benchSkipTakeoverTare = (c == 'b');
+      Serial.print("BENCH mode: ");
+      Serial.println(c == 'n' ? "normal tares" : c == 'a' ? "skip initial tare"
+                                                         : "skip initial and takeover tares");
+    }else if(c == 's' || c == 'h'){
+      Serial.println(c == 's' ? "BENCH: loop() stalls for 5 s" : "BENCH: loop() hangs");
+      delay(c == 's' ? 5000 : 2 * LOOP_RESTART_MS);
+    }
+  }
+}
+#endif
+
+int readPaddle(){
+#if SHOTSTOPPER_BENCH
+  return benchPaddle;
+#else
+  return !digitalRead(in); //Active Low
+#endif
+}
+
+// Fault injection for bench builds; always false otherwise.
+bool benchSuppressTare(bool takeover){
+#if SHOTSTOPPER_BENCH
+  if(takeover ? benchSkipTakeoverTare : benchSkipInitialTare){
+    Serial.println(takeover ? "BENCH: takeover tare suppressed" : "BENCH: initial tare suppressed");
+    return true;
+  }
+#endif
+  return false;
+}
+
+void saveSetting(int address, uint8_t value){
+#if SHOTSTOPPER_BENCH
+  Serial.print("BENCH: EEPROM write skipped, address ");
+  Serial.print(address);
+  Serial.print(" value ");
+  Serial.println(value);
+#else
+  EEPROM.write(address, value); //1 byte, 0-255
+  EEPROM.commit();
+#endif
+}
+
 void setup() {
   // A crash or restart leaves the pin as it was. Stop the machine before anything here can block.
   pinMode(OUT, OUTPUT);
@@ -197,6 +263,9 @@ void setup() {
 
   setCpuFrequencyMhz(80);
   Serial.begin(9600);
+#if SHOTSTOPPER_BENCH
+  Serial.println("BENCH TEST BUILD: paddle via serial 1/0, tare faults n/a/b, stalls s/h, EEPROM writes disabled");
+#endif
   EEPROM.begin(EEPROM_SIZE);
 
   // Get stored setpoint and offset
@@ -254,7 +323,7 @@ void setup() {
 // when it has been on without a break, and whether it was off for long enough to count as a release.
 void watchPaddle(){
   static int offReads = 0;
-  if(!digitalRead(in)){ //Active Low
+  if(readPaddle()){
     offReads = 0;
     if(!paddleSeenOn){
       paddleSeenOn_ms = millis();
@@ -300,6 +369,9 @@ void watcher(void*){
 
 void loop() {
   loopSeen_ms = millis();
+#if SHOTSTOPPER_BENCH
+  benchPollSerial();
+#endif
 
   if(guardReleased){
     guardReleased = false;
@@ -385,7 +457,7 @@ void setBrewingState(bool brewing){
     handshakeRepeated = false;
     startTareSent = false;
     timerPending = late;
-    if (CAN_TARE_START_TIMER && AUTOTARE) {
+    if (CAN_TARE_START_TIMER && AUTOTARE && !benchSuppressTare(false)) {
       scale.tareStartTimer();
     } else if(!late){
       scale.resetTimer();
@@ -394,7 +466,7 @@ void setBrewingState(bool brewing){
         scale.startTimer();
       }
       startTareSent = AUTOTARE && startOnTime();
-      if(startTareSent){
+      if(startTareSent && !benchSuppressTare(false)){
         scale.tare();
       }
     }
@@ -536,7 +608,7 @@ void updatePaddle(){
     for(int i = BUTTON_STATE_ARRAY_LENGTH - 2;i>=0;i--){
       buttonArr[i+1] = buttonArr[i];
     }
-    buttonArr[0] = !digitalRead(in); //Active Low
+    buttonArr[0] = readPaddle();
 
     //only return 1 if contains 1
     // Also assume the button is off for a few milliseconds
@@ -584,8 +656,7 @@ void scaleConnected_task(){
       Serial.print(" to ");
       goalWeight = target;
       Serial.println(goalWeight);
-      EEPROM.write(WEIGHT_ADDR, goalWeight); //1 byte, 0-255
-      EEPROM.commit();
+      saveSetting(WEIGHT_ADDR, goalWeight);
       calculateEndTime(&shot);
     }
   }
@@ -753,7 +824,7 @@ void scaleConnected_task(){
   && shot.brewing 
   && !buttonLatched 
   && newButtonState
-  && !digitalRead(in) // on right now: newButtonState still reads on for about 0.2 s after a release
+  && readPaddle() // on right now: newButtonState still reads on for about 0.2 s after a release
   && paddleSeenOn && millis() - paddleSeenOn_ms > MIN_SHOT_DURATION_S * 1000 // for 3 s without a break
   && weightFresh
   && watcherRunning
@@ -771,9 +842,13 @@ void scaleConnected_task(){
       // A reading already at the stop threshold means the shot-start tare did not take. A late
       // start sent none, so its cup may be untared as well.
       bool suspect = scale.beepTares() && (!startTareSent || currentWeight >= (goalWeight - weightOffset));
-      scale.beep();
+      bool suppressed = benchSuppressTare(true);
+      if(!suppressed){
+        scale.beep();
+      }
       if(scale.beepTares()){
         expectTare(TAKEOVER_TARE_RETRIES);
+        awaitingTare = !suppressed; // a suppressed tare is not resent either
         handshakeRepeated = false;
         if(timerPending){
           scale.resetTimer();
@@ -888,8 +963,7 @@ void scaleConnected_task(){
         weightOffset += currentWeight - goalWeight;
         Serial.print(weightOffset);
 
-        EEPROM.write(OFFSET_ADDR, weightOffset*10); //1 byte, 0-255
-        EEPROM.commit();
+        saveSetting(OFFSET_ADDR, weightOffset*10);
       }
       Serial.println();
     }
