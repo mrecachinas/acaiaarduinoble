@@ -60,6 +60,8 @@ class AcaiaArduinoBLE{
         bool newWeightAvailable();
         bool confirmsTare();
         bool tareDone();
+        bool ignoresCommands();
+        void repeatHandshakeNow();
     private:
         bool isScaleName(String);
         bool writeCommand(const byte* data, int length, bool withResponse = false);
@@ -98,6 +100,7 @@ class AcaiaArduinoBLE{
         unsigned long       _scanStarted;
         bool                _ackSeen;
         bool                _tareDone;
+        bool                _dropLink;
         uint8_t             _rxBuf[RX_BUFFER_SIZE];
         int                 _rxLen;
 };

@@ -80,6 +80,7 @@ AcaiaArduinoBLE::AcaiaArduinoBLE(bool debug){
     _scanStarted = 0;
     _ackSeen = false;
     _tareDone = false;
+    _dropLink = false;
     _rxLen = 0;
 }
 
@@ -87,6 +88,11 @@ AcaiaArduinoBLE::AcaiaArduinoBLE(bool debug){
 // the scan running: call it on every loop pass while disconnected, so that a scale is found at its
 // next advertisement instead of only when one happens to fall inside a short scan window.
 bool AcaiaArduinoBLE::init(String mac, bool keepScanning){
+
+    if(_dropLink){
+        _dropLink = false;
+        BLE.disconnect();
+    }
 
     unsigned long start = millis();
     _lastPacket = 0;
@@ -363,6 +369,18 @@ bool AcaiaArduinoBLE::tareDone(){
     return _tareDone;
 }
 
+// Whether every command since connecting went unacknowledged. A Lunar 2021 acknowledges each one
+// within about 0.2 s, so it may be ignoring them all because it missed the identify message.
+bool AcaiaArduinoBLE::ignoresCommands(){
+    return _type == NEW && !_ackSeen;
+}
+
+void AcaiaArduinoBLE::repeatHandshakeNow(){
+    Serial.println("no command acknowledged, repeating handshake");
+    writeCommand(IDENTIFY, sizeof(IDENTIFY));
+    writeCommand(NOTIFICATION_REQUEST, sizeof(NOTIFICATION_REQUEST));
+}
+
 bool AcaiaArduinoBLE::heartbeat(){
     if(writeCommand(HEARTBEAT, sizeof(HEARTBEAT))){
         _lastHeartBeat = millis();
@@ -474,7 +492,7 @@ bool AcaiaArduinoBLE::newWeightAvailable(){
           && millis() - (_hasWeight ? _lastPacket : _connectedAt) > MAX_PACKET_PERIOD_MS){
         Serial.println(_hasWeight ? "timeout!" : "no weight since connect");
         _connected = false;
-        BLE.disconnect();
+        _dropLink = true; // left to init(): disconnecting can block, and the caller may have a machine to stop first
     }else if(_connected && NEW == _type && !isReady() && millis() - _lastHandshake >= HANDSHAKE_RETRY_MS
           && (!_hasWeight || millis() - _lastPacket < STREAM_STALL_MS + 2 * HANDSHAKE_RETRY_MS)){
         repeatHandshake();
@@ -600,15 +618,15 @@ bool AcaiaArduinoBLE::parseRxBuffer(){
     return newWeight;
 }
 
-// An event message can bundle sub-events, e.g. a weight (0x05) after one or more
-// command acknowledgements (0x0B) or before a timer event (0x07). Walk the known
-// sizes (type byte included) and stop at anything unknown or truncated.
+// An event message can bundle sub-events, e.g. a weight (0x05) after a command acknowledgement
+// (0x0B), battery level (0x06) or button press (0x08), or before a timer event (0x07). Walk the
+// known sizes (type byte included) and stop at anything unknown or truncated.
 bool AcaiaArduinoBLE::decodeEvents(const uint8_t* events, int length){
     bool newWeight = false;
     int k = 0;
     while(k < length){
         uint8_t type = events[k];
-        int size = type == 0x05 ? 7 : type == 0x0B ? 3 : type == 0x07 ? 4 : 0;
+        int size = type == 0x05 ? 7 : type == 0x0B ? 3 : type == 0x07 ? 4 : type == 0x06 || type == 0x08 ? 2 : 0;
         if(size == 0 || k + size > length){
             break;
         }

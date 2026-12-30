@@ -21,13 +21,17 @@ public:
 namespace mock {
 inline unsigned long now = 10000, serialDelay = 0;
 inline int inputs[64] = {}, outputs[64] = {};
+inline double mainsHz = 0; // an input that follows the mains reads LOW for only 6 ms of each period
 struct Event { std::string kind; unsigned long time; int pin; int value; };
 inline std::vector<Event> events;
 }
 
 inline unsigned long millis() { return mock::now; }
 inline void delay(unsigned long duration) { mock::now += duration; }
-inline int digitalRead(int pin) { return mock::inputs[pin]; }
+inline int digitalRead(int pin) {
+    const bool gap = mock::mainsHz && std::fmod(static_cast<double>(mock::now), 1000 / mock::mainsHz) >= 6;
+    return gap ? HIGH : mock::inputs[pin];
+}
 inline void digitalWrite(int pin, int value) {
     mock::outputs[pin] = value;
     mock::events.push_back({"gpio", millis(), pin, value});
