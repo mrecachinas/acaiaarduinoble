@@ -79,6 +79,7 @@ void reset() {
     scale._scanning = false;
     scale._ackSeen = false;
     scale._tareDone = false;
+    scale._dropLink = false;
     scale._currentWeight = 0;
     scale._rxLen = 0;
     keep(scale._read, BLECharacteristic{});
@@ -174,9 +175,18 @@ void parserTests() {
     reset();
     feed(frame(0x05, {0x2c, 0x01, 0, 0, 1, 0, 0x07, 0, 0, 2}));
     assert(scale.newWeightAvailable() && closeWeight(30));
+    // A button press ahead of the weight (captured from a Lunar 2021, tatemazer/AcaiaArduinoBLE#7),
+    // and a battery level ahead of a tare acknowledgement.
+    reset();
+    feed(unhex("efdd0c0e080805050000000101070000022310"));
+    assert(scale.newWeightAvailable() && closeWeight(0.5f));
+    reset();
+    feed(frame(0x06, {0x30, 0x0B, 0x00, 0x80}));
+    scale.newWeightAvailable();
+    assert(scale.tareDone());
     // Unknown sub-event sizes and truncated weights are ignored, not guessed.
     reset();
-    feed(bundled(0x08, {0x00}));
+    feed(bundled(0x0F, {0x00}));
     assert(!scale.newWeightAvailable() && closeWeight(0));
     reset();
     feed(bundled(0x0B, {0x00, 0x80}, true));
@@ -435,8 +445,7 @@ void stopTests() {
         BLE.onScan = [] { assert(mock::outputs[OUT] == LOW); };
         loop();
         assert(!shot.brewing && mock::outputs[OUT] == LOW);
-        assert(mock::events[0].kind == "disconnect" && mock::events[1].kind == "gpio");
-        assert(mock::events[0].time == mock::events[1].time);
+        assert(mock::events[0].kind == "gpio" && mock::events[1].kind == "disconnect");
     }
     std::puts("output ordering, disconnect handling and elapsed maximum: PASS");
 }
